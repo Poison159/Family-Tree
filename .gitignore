@@ -1,0 +1,8 @@
+node_modules/
+dist/
+family-tree.db
+family-tree.db-journal
+uploads/*
+!uploads/.gitkeep
+
+.DS_Store
