@@ -7,6 +7,14 @@ import PersonPanel from './components/PersonPanel';
 import UploadModal from './components/UploadModal';
 import AddPersonModal from './components/AddPersonModal';
 import ConfirmDeleteModal from './components/ConfirmDeleteModal';
+import RelationshipModal from './components/RelationshipModal';
+import TimelinePanel from './components/TimelinePanel';
+import {
+  buildTimelineEvents,
+  livingIdsAtYear,
+  marriageActiveAtYear,
+  timelineYearBounds,
+} from './timeline';
 
 const MIN_SCALE = 0.16;
 const MAX_SCALE = 2.8;
@@ -18,6 +26,50 @@ function clamp(value, min, max) {
 function edgePath(edge) {
   const midY = edge.from.y + (edge.to.y - edge.from.y) / 2;
   return `M ${edge.from.x} ${edge.from.y} C ${edge.from.x} ${midY}, ${edge.to.x} ${midY}, ${edge.to.x} ${edge.to.y}`;
+}
+
+function relationLabelAnchor(link) {
+  const midX = (link.x1 + link.x2) / 2;
+  const bend = Math.max(28, Math.abs(link.x2 - link.x1) * 0.1);
+  if (link.goesDown) {
+    const botY = Math.max(link.y1, link.y2) + bend;
+    return { x: midX, y: botY - 4 };
+  }
+  const topY = Math.min(link.y1, link.y2) - bend;
+  return { x: midX, y: topY + 10 };
+}
+
+function labelIntersectsCard(x, y, halfWidth, halfHeight, card) {
+  return (
+    x + halfWidth > card.left &&
+    x - halfWidth < card.right &&
+    y + halfHeight > card.top &&
+    y - halfHeight < card.bottom
+  );
+}
+
+function placeLabelOffCards(x, y, width, height, cards) {
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  const collides = (cx, cy) =>
+    cards.some((card) => labelIntersectsCard(cx, cy, halfWidth, halfHeight, card));
+  if (!collides(x, y)) return { x, y };
+
+  const verticalStep = 15;
+  const horizontalStep = 26;
+  for (let i = 1; i <= 10; i += 1) {
+    const up = y - verticalStep * i;
+    if (!collides(x, up)) return { x, y: up };
+    const down = y + verticalStep * i;
+    if (!collides(x, down)) return { x, y: down };
+  }
+  for (let i = 1; i <= 8; i += 1) {
+    const left = x - horizontalStep * i;
+    if (!collides(left, y)) return { x: left, y };
+    const right = x + horizontalStep * i;
+    if (!collides(right, y)) return { x: right, y };
+  }
+  return { x, y };
 }
 
 export default function App() {
@@ -45,10 +97,18 @@ export default function App() {
   const [pendingPlacement, setPendingPlacement] = useState(null);
   const [connectionDraft, setConnectionDraft] = useState(null);
   const [deleteRequest, setDeleteRequest] = useState(null);
+  const [relationshipOpen, setRelationshipOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [timelineYear, setTimelineYear] = useState(null);
+  const [timelinePlaying, setTimelinePlaying] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(null);
   const viewportRef = useRef(null);
   const dragRef = useRef(null);
   const sectionDragRef = useRef(null);
   const connectDragRef = useRef(null);
+  const searchInputRef = useRef(null);
   const fittedRef = useRef(false);
 
   const layout = useMemo(
@@ -175,7 +235,7 @@ export default function App() {
       if (goesUp) { y1 = from.y; y2 = to.y + CARD_HEIGHT; }
       else if (goesDown) { y1 = from.y + CARD_HEIGHT; y2 = to.y; }
       else { y1 = from.y; y2 = to.y; }
-      return { id: l.id, type: l.type, label: l.label, x1, y1, x2, y2, goesUp, goesDown };
+      return { id: l.id, type: l.type, label: l.label, otherId: l.otherId, x1, y1, x2, y2, goesUp, goesDown };
     });
   }, [layout.positions, parentChild, marriages, people, selectedPersonId]);
 
@@ -296,6 +356,209 @@ export default function App() {
     },
     [send]
   );
+
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return [];
+    return people
+      .map((person) => ({ person, index: (person.name || '').toLowerCase().indexOf(query) }))
+      .filter((entry) => entry.index !== -1)
+      .sort((a, b) => a.index - b.index || a.person.name.localeCompare(b.person.name))
+      .slice(0, 8)
+      .map((entry) => entry.person);
+  }, [searchQuery, people]);
+
+  const chooseSearchResult = useCallback(
+    (person) => {
+      if (!person) return;
+      setSearchQuery('');
+      setSearchOpen(false);
+      setFocusMode('lineage');
+      focusPerson(person.id);
+    },
+    [focusPerson]
+  );
+
+  useEffect(() => {
+    const handleShortcut = (event) => {
+      const target = event.target;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+      const isSlash = event.key === '/' && !typing;
+      const isCmdK = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+      if (!isSlash && !isCmdK) return;
+      event.preventDefault();
+      searchInputRef.current?.focus();
+      setSearchOpen(true);
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
+
+  const lineageIds = useMemo(() => {
+    if (!selectedPersonId || !focusMode) return null;
+
+    const parentsByChild = new Map();
+    const childrenByParent = new Map();
+    const spousesByPerson = new Map();
+    for (const link of parentChild) {
+      if (!parentsByChild.has(link.childId)) parentsByChild.set(link.childId, new Set());
+      parentsByChild.get(link.childId).add(link.parentId);
+      if (!childrenByParent.has(link.parentId)) childrenByParent.set(link.parentId, new Set());
+      childrenByParent.get(link.parentId).add(link.childId);
+    }
+    for (const marriage of marriages) {
+      if (!spousesByPerson.has(marriage.person1Id)) spousesByPerson.set(marriage.person1Id, new Set());
+      if (!spousesByPerson.has(marriage.person2Id)) spousesByPerson.set(marriage.person2Id, new Set());
+      spousesByPerson.get(marriage.person1Id).add(marriage.person2Id);
+      spousesByPerson.get(marriage.person2Id).add(marriage.person1Id);
+    }
+
+    const climb = (startId, neighbours) => {
+      const found = new Set();
+      const stack = [...(neighbours.get(startId) ?? [])];
+      while (stack.length) {
+        const id = stack.pop();
+        if (found.has(id)) continue;
+        found.add(id);
+        for (const next of neighbours.get(id) ?? []) stack.push(next);
+      }
+      return found;
+    };
+
+    const ids = new Set([selectedPersonId]);
+
+    if (focusMode === 'ancestors' || focusMode === 'lineage') {
+      for (const id of climb(selectedPersonId, parentsByChild)) ids.add(id);
+    }
+    if (focusMode === 'descendants' || focusMode === 'lineage') {
+      for (const id of climb(selectedPersonId, childrenByParent)) ids.add(id);
+    }
+    if (focusMode === 'couple') {
+      const spouses = [...(spousesByPerson.get(selectedPersonId) ?? [])];
+      const descendants = climb(selectedPersonId, childrenByParent);
+      for (const spouseId of spouses) {
+        ids.add(spouseId);
+        const spouseDescendants = climb(spouseId, childrenByParent);
+        for (const id of descendants) {
+          if (spouseDescendants.has(id)) ids.add(id);
+        }
+      }
+      if (spouses.length === 0) {
+        for (const id of descendants) ids.add(id);
+      }
+    }
+
+    return ids;
+  }, [selectedPersonId, focusMode, parentChild, marriages]);
+
+  const timelineEvents = useMemo(
+    () => buildTimelineEvents(people, marriages),
+    [people, marriages]
+  );
+
+  const timelineBounds = useMemo(
+    () => timelineYearBounds(timelineEvents),
+    [timelineEvents]
+  );
+
+  const aliveIds = useMemo(
+    () => (timelineYear == null ? null : livingIdsAtYear(timelineYear, people)),
+    [timelineYear, people]
+  );
+
+  const activeMarriagePairs = useMemo(() => {
+    if (timelineYear == null) return null;
+    const pairs = new Set();
+    for (const marriage of marriages) {
+      if (!marriageActiveAtYear(marriage, timelineYear)) continue;
+      const low = Math.min(marriage.person1Id, marriage.person2Id);
+      const high = Math.max(marriage.person1Id, marriage.person2Id);
+      pairs.add(`${low}-${high}`);
+    }
+    return pairs;
+  }, [timelineYear, marriages]);
+
+  const openTimeline = useCallback(() => {
+    setTimelineOpen(true);
+    setTimelineYear((current) => current ?? (timelineBounds ? timelineBounds.max : null));
+  }, [timelineBounds]);
+
+  const closeTimeline = useCallback(() => {
+    setTimelineOpen(false);
+    setTimelineYear(null);
+    setTimelinePlaying(false);
+  }, []);
+
+  function toggleTimelinePlay() {
+    if (!timelineBounds) return;
+    if (!timelinePlaying && (timelineYear == null || timelineYear >= timelineBounds.max)) {
+      setTimelineYear(timelineBounds.min);
+    }
+    setTimelinePlaying((current) => !current);
+  }
+
+  const pickTimelineEvent = useCallback(
+    (event) => {
+      setTimelinePlaying(false);
+      setTimelineYear(event.year);
+      setFocusMode(event.personIds.length > 1 ? 'couple' : 'lineage');
+      focusPerson(event.personIds[0]);
+    },
+    [focusPerson]
+  );
+
+  useEffect(() => {
+    if (!timelinePlaying || !timelineBounds) return undefined;
+    if (timelineYear == null) {
+      setTimelineYear(timelineBounds.min);
+      return undefined;
+    }
+    if (timelineYear >= timelineBounds.max) {
+      setTimelinePlaying(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setTimelineYear((current) =>
+        Math.min(timelineBounds.max, (current ?? timelineBounds.min) + 1)
+      );
+    }, 340);
+    return () => clearTimeout(timer);
+  }, [timelinePlaying, timelineYear, timelineBounds]);
+
+  const relationLinkLabels = useMemo(() => {
+    if (!relationLinks.length) return [];
+    const cardRects = [];
+    for (const position of layout.positions.values()) {
+      cardRects.push({
+        left: position.x - 6,
+        top: position.y - 6,
+        right: position.x + CARD_WIDTH + 6,
+        bottom: position.y + CARD_HEIGHT + 6,
+      });
+    }
+    return relationLinks.map((link) => {
+      const anchor = relationLabelAnchor(link);
+      const width = link.label.length * 6 + 8;
+      const height = 14;
+      const placed = placeLabelOffCards(anchor.x, anchor.y, width, height, cardRects);
+      return {
+        id: link.id,
+        type: link.type,
+        label: link.label,
+        otherId: link.otherId,
+        x: placed.x,
+        y: placed.y,
+      };
+    });
+  }, [relationLinks, layout.positions]);
+
+  useEffect(() => {
+    if (selectedPersonId == null && focusMode) setFocusMode(null);
+  }, [selectedPersonId, focusMode]);
 
   const zoomBy = useCallback(
     (factor) => {
@@ -628,7 +891,7 @@ export default function App() {
   }
 
   const [editingSettings, setEditingSettings] = useState(false);
-  const [settingsDraft, setSettingsDraft] = useState({ familyName: '', icon: '' });
+  const [settingsDraft, setSettingsDraft] = useState({ familyName: '', icon: '', primaryColor: '#14382c', secondaryColor: '#2f6d5a', tertiaryColor: '#b8863b' });
   const [savingSettings, setSavingSettings] = useState(false);
 
   const selectedPerson = selectedPersonId
@@ -652,6 +915,9 @@ export default function App() {
     setSettingsDraft({
       familyName: settings?.familyName || 'Mokoena Family Tree',
       icon: settings?.icon || 'M',
+      primaryColor: settings?.primaryColor || '#14382c',
+      secondaryColor: settings?.secondaryColor || '#2f6d5a',
+      tertiaryColor: settings?.tertiaryColor || '#b8863b',
     });
     setEditingSettings(true);
   }
@@ -667,6 +933,9 @@ export default function App() {
         body: JSON.stringify({
           familyName: settingsDraft.familyName || 'Mokoena Family Tree',
           icon: settingsDraft.icon || 'M',
+          primaryColor: settingsDraft.primaryColor || '#14382c',
+          secondaryColor: settingsDraft.secondaryColor || '#2f6d5a',
+          tertiaryColor: settingsDraft.tertiaryColor || '#b8863b',
         }),
       });
       if (!response.ok) throw new Error('Could not save settings.');
@@ -676,6 +945,15 @@ export default function App() {
       setSavingSettings(false);
     }
   }
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const s = settings || {};
+    root.style.setProperty('--forest', s.primaryColor || '#14382c');
+    root.style.setProperty('--forest-deep', s.primaryColor || '#14382c');
+    root.style.setProperty('--moss', s.secondaryColor || '#2f6d5a');
+    root.style.setProperty('--gold', s.tertiaryColor || '#b8863b');
+  }, [settings]);
 
   return (
     <div className="app">
@@ -701,6 +979,59 @@ export default function App() {
         </div>
 
         <div className="controls" data-no-pan>
+          <div className="search">
+            <span className="search__icon" aria-hidden="true">⌕</span>
+            <input
+              ref={searchInputRef}
+              className="search__input"
+              type="search"
+              placeholder="Find a person…"
+              value={searchQuery}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                setSearchOpen(true);
+              }}
+              onFocus={() => setSearchOpen(true)}
+              onBlur={() => window.setTimeout(() => setSearchOpen(false), 120)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  chooseSearchResult(searchResults[0]);
+                } else if (event.key === 'Escape') {
+                  setSearchQuery('');
+                  setSearchOpen(false);
+                  event.currentTarget.blur();
+                }
+              }}
+              aria-label="Search people"
+            />
+            {searchOpen && searchQuery.trim() && (
+              <div className="search__results" role="listbox">
+                {searchResults.length === 0 ? (
+                  <p className="search__empty">No matches</p>
+                ) : (
+                  searchResults.map((person) => (
+                    <button
+                      key={person.id}
+                      type="button"
+                      className="search__result"
+                      role="option"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        chooseSearchResult(person);
+                      }}
+                    >
+                      <span className="search__result-name">{person.name}</span>
+                      <span className="search__result-meta">
+                        {person.birthDate ? person.birthDate.slice(0, 4) : 'Year unknown'}
+                        {person.deathDate ? ` – ${person.deathDate.slice(0, 4)}` : ''}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
           <button className="icon-button" type="button" onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom out">
             −
           </button>
@@ -709,6 +1040,23 @@ export default function App() {
           </button>
           <button className="btn btn--light" type="button" onClick={fitToScreen}>
             Fit tree
+          </button>
+          <button
+            className="btn btn--light"
+            type="button"
+            onClick={() => setRelationshipOpen(true)}
+          >
+            How related?
+          </button>
+          <button
+            className={`btn ${timelineOpen ? 'btn--primary' : 'btn--light'}`}
+            type="button"
+            onClick={() => (timelineOpen ? closeTimeline() : openTimeline())}
+            aria-pressed={timelineOpen}
+            disabled={!timelineBounds}
+            title={timelineBounds ? 'Browse the family timeline' : 'Add dates to people or marriages first'}
+          >
+            Timeline
           </button>
           <button
             className="btn btn--light"
@@ -761,21 +1109,39 @@ export default function App() {
                   </g>
                 );
               })}
-              {layout.edges.map((edge) => (
-                <g key={edge.id}>
-                  <path d={edgePath(edge)} className="tree-edge" />
-                  <text
-                    className="edge-label edge-label--child"
-                    x={(edge.from.x + edge.to.x) / 2}
-                    y={(edge.from.y + edge.to.y) / 2 - 4}
-                  >
-                    {edge.label}
-                  </text>
-                </g>
-              ))}
+              {layout.edges.map((edge) => {
+                const lineageDimmed = Boolean(lineageIds) && !lineageIds.has(edge.childId);
+                const timeDimmed =
+                  Boolean(aliveIds) &&
+                  (!aliveIds.has(edge.childId) ||
+                    (edge.parentId != null && !aliveIds.has(edge.parentId)));
+                const dimClass = lineageDimmed || timeDimmed ? ' is-dimmed' : '';
+                return (
+                  <g key={edge.id}>
+                    <path d={edgePath(edge)} className={`tree-edge${dimClass}`} />
+                    <text
+                      className={`edge-label edge-label--child${dimClass}`}
+                      x={(edge.from.x + edge.to.x) / 2}
+                      y={(edge.from.y + edge.to.y) / 2 - 4}
+                    >
+                      {edge.label}
+                    </text>
+                  </g>
+                );
+              })}
               {layout.marriageLinks.map((link) => {
                 const mx = (link.x1 + link.x2) / 2;
                 const my = (link.y1 + link.y2) / 2;
+                const lineageDimmed =
+                  Boolean(lineageIds) &&
+                  !(lineageIds.has(link.person1Id) || lineageIds.has(link.person2Id));
+                const pairKey = `${Math.min(link.person1Id, link.person2Id)}-${Math.max(
+                  link.person1Id,
+                  link.person2Id
+                )}`;
+                const timeDimmed =
+                  Boolean(activeMarriagePairs) && !activeMarriagePairs.has(pairKey);
+                const dimClass = lineageDimmed || timeDimmed ? ' is-dimmed' : '';
                 return (
                   <g key={link.id}>
                     <line
@@ -783,42 +1149,37 @@ export default function App() {
                       y1={link.y1}
                       x2={link.x2}
                       y2={link.y2}
-                      className="marriage-line"
+                      className={`marriage-line${dimClass}`}
                     />
-                    <circle cx={mx} cy={my} r="5" className="marriage-dot" />
-                    <text className="edge-label edge-label--spouse" x={mx} y={my - 10}>
+                    <circle cx={mx} cy={my} r="5" className={`marriage-dot${dimClass}`} />
+                    <text className={`edge-label edge-label--spouse${dimClass}`} x={mx} y={my - 10}>
                       {link.label}
                     </text>
                   </g>
                 );
               })}
               {relationLinks.map((link) => {
-                const midX = (link.x1 + link.x2) / 2;
-                const sameLevel = !link.goesUp && !link.goesDown;
                 const bend = Math.max(28, Math.abs(link.x2 - link.x1) * 0.1);
                 let d;
-                let labelX = midX;
-                let labelY;
-                if (sameLevel) {
-                  const topY = Math.min(link.y1, link.y2) - bend;
-                  d = `M ${link.x1} ${link.y1} C ${link.x1} ${topY}, ${link.x2} ${topY}, ${link.x2} ${link.y2}`;
-                  labelY = topY + 10;
-                } else if (link.goesDown) {
+                if (link.goesDown) {
                   const botY = Math.max(link.y1, link.y2) + bend;
                   d = `M ${link.x1} ${link.y1} C ${link.x1} ${botY}, ${link.x2} ${botY}, ${link.x2} ${link.y2}`;
-                  labelY = botY - 4;
                 } else {
                   const topY = Math.min(link.y1, link.y2) - bend;
                   d = `M ${link.x1} ${link.y1} C ${link.x1} ${topY}, ${link.x2} ${topY}, ${link.x2} ${link.y2}`;
-                  labelY = topY + 10;
                 }
+                const lineageDimmed = Boolean(lineageIds) && !lineageIds.has(link.otherId);
+                const timeDimmed =
+                  Boolean(aliveIds) &&
+                  (!aliveIds.has(link.otherId) || !aliveIds.has(selectedPersonId));
                 return (
-                  <g key={link.id}>
-                    <path d={d} className={`relation-line relation-line--${link.type}`} />
-                    <text className={`edge-label edge-label--${link.type}`} x={labelX} y={labelY}>
-                      {link.label}
-                    </text>
-                  </g>
+                  <path
+                    key={link.id}
+                    d={d}
+                    className={`relation-line relation-line--${link.type}${
+                      lineageDimmed || timeDimmed ? ' is-dimmed' : ''
+                    }`}
+                  />
                 );
               })}
             </svg>
@@ -856,6 +1217,10 @@ export default function App() {
                   position={position}
                   selected={selectedPersonId === person.id}
                   moveMode={moveMode}
+                  dimmed={
+                    (Boolean(lineageIds) && !lineageIds.has(person.id)) ||
+                    (Boolean(aliveIds) && !aliveIds.has(person.id))
+                  }
                   sectionSelected={sectionMemberIds.has(person.id)}
                   onSelect={focusPerson}
                   onSectionDragStart={startSectionDrag}
@@ -867,6 +1232,34 @@ export default function App() {
                 />
               );
             })}
+
+            {relationLinkLabels.length > 0 && (
+              <svg
+                className="relation-labels"
+                width={layout.width}
+                height={layout.height}
+                aria-hidden="true"
+              >
+                {relationLinkLabels.map((label) => {
+                  const lineageDimmed = Boolean(lineageIds) && !lineageIds.has(label.otherId);
+                  const timeDimmed =
+                    Boolean(aliveIds) &&
+                    (!aliveIds.has(label.otherId) || !aliveIds.has(selectedPersonId));
+                  return (
+                    <text
+                      key={label.id}
+                      className={`edge-label edge-label--${label.type}${
+                        lineageDimmed || timeDimmed ? ' is-dimmed' : ''
+                      }`}
+                      x={label.x}
+                      y={label.y}
+                    >
+                      {label.label}
+                    </text>
+                  );
+                })}
+              </svg>
+            )}
 
             {connectionDraft && connectionGhost && (
               <div
@@ -906,14 +1299,70 @@ export default function App() {
               <span className="legend__swatch legend__swatch--cousin" /> Cousin
             </span>
             <span className="legend__item">
+              <span className="legend__swatch legend__swatch--aunt-uncle" /> Aunt/Uncle
+            </span>
+            <span className="legend__item">
               <span className="legend__swatch legend__swatch--extended" /> Extended (on click)
             </span>
           </div>
 
+          {selectedPerson && !moveMode && (
+            <div className="focus-bar" data-no-pan>
+              <span className="focus-bar__label">Highlight</span>
+              {[
+                ['ancestors', 'Ancestors'],
+                ['descendants', 'Descendants'],
+                ['lineage', 'Lineage'],
+                ['couple', 'Couple'],
+              ].map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`focus-chip${focusMode === mode ? ' is-active' : ''}`}
+                  aria-pressed={focusMode === mode}
+                  onClick={() => setFocusMode((current) => (current === mode ? null : mode))}
+                >
+                  {label}
+                </button>
+              ))}
+              {focusMode && (
+                <button
+                  type="button"
+                  className="focus-chip focus-chip--clear"
+                  onClick={() => setFocusMode(null)}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
+
+          {timelineOpen && timelineBounds && (
+            <TimelinePanel
+              year={timelineYear}
+              bounds={timelineBounds}
+              events={timelineEvents}
+              totalPeople={people.length}
+              aliveCount={aliveIds ? aliveIds.size : people.length}
+              playing={timelinePlaying}
+              onTogglePlay={toggleTimelinePlay}
+              onChangeYear={(year) => {
+                setTimelinePlaying(false);
+                setTimelineYear(year);
+              }}
+              onShowAll={() => {
+                setTimelinePlaying(false);
+                setTimelineYear(null);
+              }}
+              onClose={closeTimeline}
+              onPickEvent={pickTimelineEvent}
+            />
+          )}
+
           <p className="hint" data-no-pan>
             {moveMode
               ? 'Drag a card to move its branch · Alt/Option-drag to move just that card'
-              : 'Drag a connection point to add family · Scroll to zoom · Click to focus'}
+              : 'Drag a connection point to add family · Scroll to zoom · Click to focus · Press / to search'}
           </p>
 
           {moveMode && (
@@ -1006,6 +1455,16 @@ export default function App() {
         />
       )}
 
+      {relationshipOpen && (
+        <RelationshipModal
+          people={people}
+          marriages={marriages}
+          parentChild={parentChild}
+          initialPersonId={selectedPersonId}
+          onClose={() => setRelationshipOpen(false)}
+        />
+      )}
+
       {editingSettings && (
         <div
           className="modal-backdrop"
@@ -1033,6 +1492,18 @@ export default function App() {
                 <label className="field">
                   <span>Icon (letter/emoji)</span>
                   <input type="text" value={settingsDraft.icon} maxLength={8} onChange={(e) => setSettingsDraft((c) => ({ ...c, icon: e.target.value }))} disabled={savingSettings} />
+                </label>
+                <label className="field">
+                  <span>Primary color (header)</span>
+                  <input type="color" value={settingsDraft.primaryColor} onChange={(e) => setSettingsDraft((c) => ({ ...c, primaryColor: e.target.value }))} disabled={savingSettings} />
+                </label>
+                <label className="field">
+                  <span>Secondary color (actions)</span>
+                  <input type="color" value={settingsDraft.secondaryColor} onChange={(e) => setSettingsDraft((c) => ({ ...c, secondaryColor: e.target.value }))} disabled={savingSettings} />
+                </label>
+                <label className="field">
+                  <span>Tertiary color (accents)</span>
+                  <input type="color" value={settingsDraft.tertiaryColor} onChange={(e) => setSettingsDraft((c) => ({ ...c, tertiaryColor: e.target.value }))} disabled={savingSettings} />
                 </label>
               </div>
               <footer className="add-modal__footer">

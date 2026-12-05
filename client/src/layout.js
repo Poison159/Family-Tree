@@ -253,6 +253,8 @@ export function buildLayout(
       id: key,
       type: 'child',
       label: 'child',
+      parentId: link.parentId,
+      childId: link.childId,
       from: { x: fromUnit.centerX, y: fromUnit.top },
       to: { x: childPos.centerX, y: childPos.y + CARD_HEIGHT },
     });
@@ -267,6 +269,8 @@ export function buildLayout(
       id: `marriage-${marriage.id}`,
       type: 'spouse',
       label: 'spouse',
+      person1Id: marriage.person1Id,
+      person2Id: marriage.person2Id,
       x1: first.centerX,
       y1: first.centerY,
       x2: second.centerX,

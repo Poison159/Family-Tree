@@ -9,6 +9,27 @@ function initials(name) {
     .join('');
 }
 
+const GRADIENTS = [
+  ['#5f7868', '#33503f'],
+  ['#7a5a6a', '#4a3040'],
+  ['#6b7c9a', '#3a4a66'],
+  ['#8a6a4a', '#5a3e2a'],
+  ['#5a7a7a', '#2f5252'],
+  ['#7a6a8a', '#4a3e5a'],
+  ['#6a8a6a', '#3e5a3e'],
+  ['#8a6a6a', '#5a3e3e'],
+  ['#5f7a8a', '#345062'],
+  ['#8a7a5a', '#5c5036'],
+];
+
+function gradientFor(name) {
+  const s = (name || 'x');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  const [a, b] = GRADIENTS[h % GRADIENTS.length];
+  return `linear-gradient(140deg, ${a}, ${b})`;
+}
+
 function year(value) {
   return value ? value.slice(0, 4) : null;
 }
@@ -18,6 +39,7 @@ export default function PersonCard({
   position,
   selected,
   moveMode,
+  dimmed,
   sectionSelected,
   onSelect,
   onSectionDragStart,
@@ -28,14 +50,16 @@ export default function PersonCard({
   onConnectEnd,
 }) {
   const media = person.media ?? [];
+  const isPlaceholder = (url) => typeof url === 'string' && /\/uploads\/seed-\d+\.svg$/.test(url);
   const imageCount = media.filter((item) => item.mediaType === 'image').length;
   const videoCount = media.filter((item) => item.mediaType === 'video').length;
   const mostRecentImage = media
-    .filter((item) => item.mediaType === 'image')
+    .filter((item) => item.mediaType === 'image' && !isPlaceholder(item.url))
     .slice()
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0) || b.id - a.id)[0];
-  // explicit avatar/profile-pic wins; otherwise most recent uploaded image; else initials
-  const avatar = person.avatar || mostRecentImage?.url;
+  // explicit profile pic wins; otherwise most recent uploaded image; else initials from name
+  const explicitAvatar = person.avatar && !isPlaceholder(person.avatar) ? person.avatar : null;
+  const avatar = explicitAvatar || mostRecentImage?.url;
   const born = year(person.birthDate);
   const died = year(person.deathDate);
 
@@ -72,6 +96,7 @@ export default function PersonCard({
     selected ? 'is-selected' : '',
     person.gender === 'female' ? 'is-female' : '',
     moveMode ? 'is-movable' : '',
+    dimmed ? 'is-dimmed' : '',
     sectionSelected ? 'is-section-selected' : '',
   ]
     .filter(Boolean)
@@ -126,7 +151,7 @@ export default function PersonCard({
       tabIndex={0}
       aria-label={`Open ${person.name}`}
     >
-      <div className="person-card__photo">
+      <div className="person-card__photo" style={avatar ? undefined : { background: gradientFor(person.name) }}>
         {avatar ? (
           <img src={avatar} alt="" draggable="false" />
         ) : (

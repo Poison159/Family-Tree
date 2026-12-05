@@ -116,8 +116,8 @@ app.get('/api/tree', (_req, res) => {
     }));
 
   const settings = db
-    .prepare('SELECT family_name AS familyName, icon FROM family_settings WHERE id = 1')
-    .get() ?? { familyName: 'Mokoena Family Tree', icon: 'M' };
+    .prepare('SELECT family_name AS familyName, icon, primary_color AS primaryColor, secondary_color AS secondaryColor, tertiary_color AS tertiaryColor FROM family_settings WHERE id = 1')
+    .get() ?? { familyName: 'Mokoena Family Tree', icon: 'M', primaryColor: '#14382c', secondaryColor: '#2f6d5a', tertiaryColor: '#b8863b' };
 
   res.json({
     settings,
@@ -145,6 +145,17 @@ app.get('/api/tree', (_req, res) => {
 
 function cleanText(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+const MARRIAGE_STATUSES = ['married', 'divorced', 'separated', 'widowed'];
+const PARENT_RELATIONSHIP_TYPES = ['biological', 'adoptive', 'step', 'guardian', 'foster'];
+
+function cleanMarriageStatus(value) {
+  return MARRIAGE_STATUSES.includes(value) ? value : 'married';
+}
+
+function cleanRelationshipType(value) {
+  return PARENT_RELATIONSHIP_TYPES.includes(value) ? value : 'biological';
 }
 
 app.post('/api/people', (req, res) => {
@@ -273,13 +284,17 @@ app.put('/api/settings', (req, res) => {
   const body = req.body ?? {};
   const familyName = cleanText(body.familyName) || 'Mokoena Family Tree';
   const icon = (typeof body.icon === 'string' && body.icon.trim() ? body.icon.trim() : 'M').slice(0, 8);
+  const isHex = (v, fallback) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim()) ? v.trim() : fallback);
+  const primaryColor = isHex(body.primaryColor, '#14382c');
+  const secondaryColor = isHex(body.secondaryColor, '#2f6d5a');
+  const tertiaryColor = isHex(body.tertiaryColor, '#b8863b');
 
   db.prepare(
-    `INSERT INTO family_settings (id, family_name, icon) VALUES (1, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET family_name = excluded.family_name, icon = excluded.icon`
-  ).run(familyName, icon);
+    `INSERT INTO family_settings (id, family_name, icon, primary_color, secondary_color, tertiary_color) VALUES (1, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET family_name = excluded.family_name, icon = excluded.icon, primary_color = excluded.primary_color, secondary_color = excluded.secondary_color, tertiary_color = excluded.tertiary_color`
+  ).run(familyName, icon, primaryColor, secondaryColor, tertiaryColor);
 
-  res.json({ familyName, icon });
+  res.json({ familyName, icon, primaryColor, secondaryColor, tertiaryColor });
 });
 
 function deletePeopleByIds(rawIds) {

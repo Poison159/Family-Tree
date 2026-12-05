@@ -27,13 +27,15 @@ export function initDb() {
       person1_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
       person2_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
       start_date TEXT,
-      end_date TEXT
+      end_date TEXT,
+      status TEXT NOT NULL DEFAULT 'married'
     );
 
     CREATE TABLE IF NOT EXISTS parent_child (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       parent_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
       child_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+      relationship_type TEXT NOT NULL DEFAULT 'biological',
       UNIQUE(parent_id, child_id)
     );
 
@@ -67,6 +69,21 @@ export function initDb() {
 
     CREATE INDEX IF NOT EXISTS idx_media_person ON media(person_id);
   `);
+
+  const cols = db.prepare(`PRAGMA table_info(family_settings)`).all().map((r) => r.name);
+  if (!cols.includes('primary_color')) db.exec(`ALTER TABLE family_settings ADD COLUMN primary_color TEXT NOT NULL DEFAULT '#14382c'`);
+  if (!cols.includes('secondary_color')) db.exec(`ALTER TABLE family_settings ADD COLUMN secondary_color TEXT NOT NULL DEFAULT '#2f6d5a'`);
+  if (!cols.includes('tertiary_color')) db.exec(`ALTER TABLE family_settings ADD COLUMN tertiary_color TEXT NOT NULL DEFAULT '#b8863b'`);
+
+  const marriageCols = db.prepare(`PRAGMA table_info(marriages)`).all().map((r) => r.name);
+  if (!marriageCols.includes('status')) {
+    db.exec(`ALTER TABLE marriages ADD COLUMN status TEXT NOT NULL DEFAULT 'married'`);
+  }
+
+  const parentChildCols = db.prepare(`PRAGMA table_info(parent_child)`).all().map((r) => r.name);
+  if (!parentChildCols.includes('relationship_type')) {
+    db.exec(`ALTER TABLE parent_child ADD COLUMN relationship_type TEXT NOT NULL DEFAULT 'biological'`);
+  }
 
   db.prepare(
     `INSERT OR IGNORE INTO family_settings (id, family_name, icon) VALUES (1, 'Mokoena Family Tree', 'M')`

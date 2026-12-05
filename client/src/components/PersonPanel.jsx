@@ -4,6 +4,36 @@ function year(value) {
   return value ? value.slice(0, 4) : null;
 }
 
+function initials(name) {
+  return (name || '')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join('');
+}
+
+const GRADIENTS = [
+  ['#5f7868', '#33503f'],
+  ['#7a5a6a', '#4a3040'],
+  ['#6b7c9a', '#3a4a66'],
+  ['#8a6a4a', '#5a3e2a'],
+  ['#5a7a7a', '#2f5252'],
+  ['#7a6a8a', '#4a3e5a'],
+  ['#6a8a6a', '#3e5a3e'],
+  ['#8a6a6a', '#5a3e3e'],
+  ['#5f7a8a', '#345062'],
+  ['#8a7a5a', '#5c5036'],
+];
+
+function gradientFor(name) {
+  const s = (name || 'x');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  const [a, b] = GRADIENTS[h % GRADIENTS.length];
+  return `linear-gradient(140deg, ${a}, ${b})`;
+}
+
 function PersonChip({ person, onSelect, suffix }) {
   return (
     <button className="relation-chip" type="button" onClick={() => onSelect(person.id)}>
@@ -26,11 +56,13 @@ export default function PersonPanel({
   const born = year(person.birthDate);
   const died = year(person.deathDate);
   const media = person.media ?? [];
+  const isPlaceholder = (url) => typeof url === 'string' && /\/uploads\/seed-\d+\.svg$/.test(url);
   const mostRecentImage = media
-    .filter((item) => item.mediaType === 'image')
+    .filter((item) => item.mediaType === 'image' && !isPlaceholder(item.url))
     .slice()
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0) || b.id - a.id)[0];
-  const avatar = person.avatar || mostRecentImage?.url;
+  const explicitAvatar = person.avatar && !isPlaceholder(person.avatar) ? person.avatar : null;
+  const avatar = explicitAvatar || mostRecentImage?.url;
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -38,8 +70,15 @@ export default function PersonPanel({
   const [editingMediaId, setEditingMediaId] = useState(null);
   const [editingMediaName, setEditingMediaName] = useState('');
   const [mediaBusyId, setMediaBusyId] = useState(null);
+  const [activeMediaId, setActiveMediaId] = useState(null);
 
-  useEffect(() => { setEditing(false); setError(null); setEditingMediaId(null); setMediaBusyId(null); }, [person.id]);
+  useEffect(() => {
+    setEditing(false);
+    setError(null);
+    setEditingMediaId(null);
+    setMediaBusyId(null);
+    setActiveMediaId(null);
+  }, [person.id]);
 
   function startEdit() {
     setForm({
@@ -94,6 +133,7 @@ export default function PersonPanel({
       });
       if (!response.ok) throw new Error('Could not update media.');
       setEditingMediaId(null);
+      setActiveMediaId(null);
       onUpdated?.();
     } finally {
       setMediaBusyId(null);
@@ -106,6 +146,7 @@ export default function PersonPanel({
     try {
       const response = await fetch(`/api/media/${item.id}`, { method: 'DELETE' });
       if (!response.ok) throw new Error('Could not delete media.');
+      setActiveMediaId(null);
       onUpdated?.();
     } finally {
       setMediaBusyId(null);
@@ -166,7 +207,7 @@ export default function PersonPanel({
         {avatar ? (
           <img src={avatar} alt={person.name} />
         ) : (
-          <div className="person-panel__hero-fallback">{person.name.slice(0, 1)}</div>
+          <div className="person-panel__hero-fallback" style={{ background: gradientFor(person.name) }}>{initials(person.name)}</div>
         )}
         <div className="person-panel__identity">
           <p className="eyebrow">Family member</p>
@@ -290,43 +331,132 @@ export default function PersonPanel({
           </div>
         ) : (
           <div className="media-grid">
-            {media.map((item) => (
-              <figure key={item.id} className="media-tile">
-                {item.mediaType === 'video' ? (
-                  <video src={item.url} controls preload="metadata" />
-                ) : (
-                  <img src={item.url} alt={item.originalName || person.name} loading="lazy" />
-                )}
-                {editingMediaId === item.id ? (
-                  <div className="media-edit">
-                    <input
-                      type="text"
-                      value={editingMediaName}
-                      onChange={(e) => setEditingMediaName(e.target.value)}
-                      disabled={mediaBusyId === item.id}
-                    />
-                    <div className="media-edit__actions">
-                      <button className="btn btn--ghost btn--tiny" type="button" onClick={() => setEditingMediaId(null)} disabled={mediaBusyId === item.id}>Cancel</button>
-                      <button className="btn btn--primary btn--tiny" type="button" onClick={() => saveMediaName(item)} disabled={mediaBusyId === item.id}>Save</button>
+            {media.map((item) => {
+              const isImage = item.mediaType === 'image';
+              const isActive = activeMediaId === item.id;
+              const isEditing = editingMediaId === item.id;
+              const isProfile = isImage && person.avatar === item.url;
+              const busy = mediaBusyId === item.id;
+              const label = item.originalName || (item.mediaType === 'video' ? 'Video' : 'Photo');
+
+              return (
+                <figure key={item.id} className={`media-tile${isActive ? ' is-active' : ''}`}>
+                  {isImage ? (
+                    <div
+                      className="media-tile__preview"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Show options for ${label}`}
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        if (isEditing) return;
+                        setActiveMediaId((current) => (current === item.id ? null : item.id));
+                      }}
+                      onKeyDown={(event) => {
+                        if (isEditing) return;
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setActiveMediaId((current) => (current === item.id ? null : item.id));
+                        }
+                      }}
+                    >
+                      <img src={item.url} alt={item.originalName || person.name} loading="lazy" />
                     </div>
-                  </div>
-                ) : (
-                  <>
-                    <figcaption>{item.originalName || (item.mediaType === 'video' ? 'Video' : 'Photo')}</figcaption>
-                    <div className="media-tile__actions">
-                      {item.mediaType === 'image' && person.avatar !== item.url && (
-                        <button className="btn btn--ghost btn--tiny" type="button" onClick={() => setProfilePic(item)} disabled={mediaBusyId === item.id}>Use as profile</button>
-                      )}
-                      {item.mediaType === 'image' && person.avatar === item.url && (
-                        <button className="btn btn--ghost btn--tiny" type="button" onClick={clearProfilePic} disabled={mediaBusyId === item.id}>Remove profile</button>
-                      )}
-                      <button className="btn btn--ghost btn--tiny" type="button" onClick={() => { setEditingMediaId(item.id); setEditingMediaName(item.originalName || ''); }}>Edit</button>
-                      <button className="btn btn--danger btn--tiny" type="button" onClick={() => deleteMedia(item)} disabled={mediaBusyId === item.id}>{mediaBusyId === item.id ? '…' : 'Delete'}</button>
+                  ) : (
+                    <div className="media-tile__preview">
+                      <video src={item.url} controls preload="metadata" />
+                      <button
+                        className="media-tile__menu"
+                        type="button"
+                        aria-label={`Show options for ${label}`}
+                        onClick={() => setActiveMediaId((current) => (current === item.id ? null : item.id))}
+                      >
+                        •••
+                      </button>
                     </div>
-                  </>
-                )}
-              </figure>
-            ))}
+                  )}
+
+                  <figcaption>{label}</figcaption>
+
+                  {isEditing ? (
+                    <div className="media-tile__overlay media-tile__overlay--editor">
+                      <div className="media-tile__editor">
+                        <input
+                          type="text"
+                          value={editingMediaName}
+                          autoFocus
+                          onChange={(e) => setEditingMediaName(e.target.value)}
+                          disabled={busy}
+                        />
+                        <div className="media-edit__actions">
+                          <button
+                            className="btn btn--ghost btn--tiny"
+                            type="button"
+                            onClick={() => {
+                              setEditingMediaId(null);
+                              setActiveMediaId(null);
+                            }}
+                            disabled={busy}
+                          >
+                            Cancel
+                          </button>
+                          <button className="btn btn--primary btn--tiny" type="button" onClick={() => saveMediaName(item)} disabled={busy}>
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : isActive ? (
+                    <div
+                      className="media-tile__overlay"
+                      onClick={(event) => {
+                        if (event.target === event.currentTarget) setActiveMediaId(null);
+                      }}
+                    >
+                      <button
+                        className="media-tile__dismiss"
+                        type="button"
+                        onClick={() => setActiveMediaId(null)}
+                        aria-label="Close options"
+                      >
+                        ×
+                      </button>
+                      <div className="media-tile__overlay-actions">
+                        {isImage && (
+                          <button
+                            className="media-action media-action--accent"
+                            type="button"
+                            onClick={() => (isProfile ? clearProfilePic() : setProfilePic(item))}
+                            disabled={busy}
+                          >
+                            {isProfile ? 'Remove profile' : 'Set as profile'}
+                          </button>
+                        )}
+                        <button
+                          className="media-action"
+                          type="button"
+                          onClick={() => {
+                            setEditingMediaId(item.id);
+                            setEditingMediaName(item.originalName || '');
+                          }}
+                          disabled={busy}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          className="media-action media-action--danger"
+                          type="button"
+                          onClick={() => deleteMedia(item)}
+                          disabled={busy}
+                        >
+                          {busy ? 'Deleting…' : 'Delete'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </figure>
+              );
+            })}
           </div>
         )}
       </section>
