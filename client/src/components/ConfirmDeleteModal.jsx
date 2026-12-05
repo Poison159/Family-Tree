@@ -5,18 +5,20 @@ export default function ConfirmDeleteModal({
   message,
   confirmLabel = 'Delete',
   onCancel,
+  onClose,
   onConfirm,
 }) {
+  const close = onCancel || onClose || (() => {});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     const handleKey = (event) => {
-      if (event.key === 'Escape' && !busy) onCancel();
+      if (event.key === 'Escape' && !busy) close();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onCancel, busy]);
+  }, [close, busy]);
 
   async function handleConfirm() {
     if (busy) return;
@@ -24,7 +26,7 @@ export default function ConfirmDeleteModal({
     setError(null);
     try {
       await onConfirm();
-      onCancel();
+      close();
     } catch (confirmError) {
       setError(confirmError.message);
       setBusy(false);
@@ -36,7 +38,7 @@ export default function ConfirmDeleteModal({
       className="modal-backdrop"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onCancel();
+        if (event.target === event.currentTarget && !busy) close();
       }}
     >
       <div
@@ -53,7 +55,7 @@ export default function ConfirmDeleteModal({
           <button
             className="icon-button"
             type="button"
-            onClick={onCancel}
+            onClick={close}
             disabled={busy}
             aria-label="Close delete dialog"
           >
@@ -65,7 +67,7 @@ export default function ConfirmDeleteModal({
         {error && <p className="form-error">{error}</p>}
 
         <footer className="add-modal__footer">
-          <button className="btn btn--ghost" type="button" onClick={onCancel} disabled={busy}>
+          <button className="btn btn--ghost" type="button" onClick={close} disabled={busy}>
             Cancel
           </button>
           <button className="btn btn--danger" type="button" onClick={handleConfirm} disabled={busy}>
