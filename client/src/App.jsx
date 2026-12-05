@@ -56,107 +56,128 @@ export default function App() {
     [people, marriages, parentChild, sectionOffsets, personOffsets]
   );
 
+  function siblingIdsFrom(personId, parentIdsByChild, childrenByParent) {
+    const out = new Set();
+    for (const p of parentIdsByChild.get(personId) ?? []) {
+      for (const c of childrenByParent.get(p) ?? []) {
+        if (c !== personId) out.add(c);
+      }
+    }
+    return out;
+  }
+
   const relationLinks = useMemo(() => {
     const pos = layout.positions;
-    const siblings = [];
-    const cousins = [];
+    const links = [];
+    if (selectedPersonId == null) return links;
+
     const parentIdsByChild = new Map();
+    const childrenByParent = new Map();
     for (const link of parentChild) {
       if (!parentIdsByChild.has(link.childId)) parentIdsByChild.set(link.childId, new Set());
       parentIdsByChild.get(link.childId).add(link.parentId);
-    }
-    const childrenByParent = new Map();
-    for (const link of parentChild) {
       if (!childrenByParent.has(link.parentId)) childrenByParent.set(link.parentId, new Set());
       childrenByParent.get(link.parentId).add(link.childId);
     }
+    const spouseIdsByPerson = new Map();
+    for (const m of marriages) {
+      if (!spouseIdsByPerson.has(m.person1Id)) spouseIdsByPerson.set(m.person1Id, new Set());
+      if (!spouseIdsByPerson.has(m.person2Id)) spouseIdsByPerson.set(m.person2Id, new Set());
+      spouseIdsByPerson.get(m.person1Id).add(m.person2Id);
+      spouseIdsByPerson.get(m.person2Id).add(m.person1Id);
+    }
 
-    const siblingSeen = new Set();
-    const peopleIds = people.map((p) => p.id);
+    const sel = selectedPersonId;
+    const parents = parentIdsByChild.get(sel) ?? new Set();
+    const children = childrenByParent.get(sel) ?? new Set();
+    const spouses = spouseIdsByPerson.get(sel) ?? new Set();
 
-    // only show non-immediate/second-level relations for the selected person
-    if (selectedPersonId == null) return { siblings, cousins };
-
-    for (let i = 0; i < peopleIds.length; i++) {
-      for (let j = i + 1; j < peopleIds.length; j++) {
-        const a = peopleIds[i];
-        const b = peopleIds[j];
-        const parentsA = parentIdsByChild.get(a);
-        const parentsB = parentIdsByChild.get(b);
-        if (!parentsA || !parentsB) continue;
-        let shared = false;
-        for (const p of parentsA) {
-          if (parentsB.has(p)) {
-            shared = true;
-            break;
-          }
-        }
-        if (shared) siblingSeen.add(a < b ? `${a}-${b}` : `${b}-${a}`);
+    const siblingIds = new Set();
+    for (const p of parents) {
+      for (const c of childrenByParent.get(p) ?? []) {
+        if (c !== sel) siblingIds.add(c);
       }
     }
 
-    for (const key of siblingSeen) {
-      const [aStr, bStr] = key.split('-');
-      const a = Number(aStr);
-      const b = Number(bStr);
-      if (a !== selectedPersonId && b !== selectedPersonId) continue;
-      const pa = pos.get(a);
-      const pb = pos.get(b);
-      if (!pa || !pb) continue;
-      siblings.push({
-        id: `sibling-${key}`,
-        type: 'sibling',
-        label: 'sibling',
-        x1: pa.centerX,
-        y1: pa.y,
-        x2: pb.centerX,
-        y2: pb.y,
-      });
+    const add = (otherId, type, label) => {
+      if (otherId === sel) return;
+      const a = pos.get(sel);
+      const b = pos.get(otherId);
+      if (!a || !b) return;
+      const key = sel < otherId ? `${sel}-${otherId}` : `${otherId}-${sel}`;
+      // avoid duplicates by type+pair
+      if (links.some((l) => l.pair === key && l.label === label)) return;
+      // skip if this is an immediate relation already drawn (parent/child/spouse)
+      const immediate = parents.has(otherId) || children.has(otherId) || spouses.has(otherId);
+      if (immediate) return;
+      links.push({ id: `${type}-${key}`, pair: key, type, label, otherId, a, b });
+    };
+
+    // siblings
+    for (const id of siblingIds) add(id, 'sibling', 'sibling');
+
+    // grandparents / grandchildren
+    for (const p of parents) {
+      for (const gp of parentIdsByChild.get(p) ?? []) add(gp, 'grandparent', 'grandparent');
+    }
+    for (const c of children) {
+      for (const gc of childrenByParent.get(c) ?? []) add(gc, 'grandchild', 'grandchild');
     }
 
-    const cousinSeen = new Set();
-    for (let i = 0; i < peopleIds.length; i++) {
-      for (let j = i + 1; j < peopleIds.length; j++) {
-        const a = peopleIds[i];
-        const b = peopleIds[j];
-        if (a !== selectedPersonId && b !== selectedPersonId) continue;
-        const parentsA = parentIdsByChild.get(a);
-        const parentsB = parentIdsByChild.get(b);
-        if (!parentsA || !parentsB) continue;
-        const sibKey = a < b ? `${a}-${b}` : `${b}-${a}`;
-        if (siblingSeen.has(sibKey)) continue;
-        let isCousin = false;
-        for (const pa of parentsA) {
-          for (const pb of parentsB) {
-            const k = pa < pb ? `${pa}-${pb}` : `${pb}-${pa}`;
-            if (siblingSeen.has(k)) {
-              isCousin = true;
-              break;
-            }
-          }
-          if (isCousin) break;
+    // aunt/uncle (parents' siblings) & niece/nephew (siblings' children)
+    for (const p of parents) {
+      for (const gp of parentIdsByChild.get(p) ?? []) {
+        for (const ps of childrenByParent.get(gp) ?? []) {
+          if (ps !== p) add(ps, 'aunt-uncle', 'aunt/uncle');
         }
-        if (!isCousin) continue;
-        const key = a < b ? `${a}-${b}` : `${b}-${a}`;
-        if (cousinSeen.has(key)) continue;
-        cousinSeen.add(key);
-        const ppa = pos.get(a);
-        const ppb = pos.get(b);
-        if (!ppa || !ppb) continue;
-        cousins.push({
-          id: `cousin-${key}`,
-          type: 'cousin',
-          label: 'cousin',
-          x1: ppa.centerX,
-          y1: ppa.y + CARD_HEIGHT,
-          x2: ppb.centerX,
-          y2: ppb.y + CARD_HEIGHT,
-        });
+      }
+    }
+    for (const sib of siblingIds) {
+      for (const n of childrenByParent.get(sib) ?? []) add(n, 'niece-nephew', 'niece/nephew');
+    }
+
+    // cousins
+    for (const p of parents) {
+      for (const gp of parentIdsByChild.get(p) ?? []) {
+        for (const ps of childrenByParent.get(gp) ?? []) {
+          if (ps === p) continue;
+          for (const c of childrenByParent.get(ps) ?? []) add(c, 'cousin', 'cousin');
+        }
       }
     }
 
-    return { siblings, cousins };
-  }, [layout.positions, parentChild, people, selectedPersonId]);
+    // in-laws: parent-in-law, child-in-law, sibling-in-law
+    for (const sp of spouses) {
+      for (const pil of parentIdsByChild.get(sp) ?? []) add(pil, 'parent-in-law', 'parent-in-law');
+      for (const sil of siblingIdsFrom(sp, parentIdsByChild, childrenByParent)) add(sil, 'sibling-in-law', 'sibling-in-law');
+    }
+    for (const sib of siblingIds) {
+      for (const sp of spouseIdsByPerson.get(sib) ?? []) add(sp, 'sibling-in-law', 'sibling-in-law');
+    }
+    for (const c of children) {
+      for (const sp of spouseIdsByPerson.get(c) ?? []) add(sp, 'child-in-law', 'child-in-law');
+    }
+
+    // map to drawable coords (dedupe by pair keeping first/more specific? we already dedup by label+pair)
+    const seenPair = new Set();
+    return links.filter((l) => {
+      if (seenPair.has(l.pair)) return false;
+      seenPair.add(l.pair);
+      return true;
+    }).map((l) => {
+      const from = l.a;
+      const to = l.b;
+      const goesUp = to.y < from.y - 10;
+      const goesDown = to.y > from.y + 10;
+      const x1 = from.centerX;
+      const x2 = to.centerX;
+      let y1, y2;
+      if (goesUp) { y1 = from.y; y2 = to.y + CARD_HEIGHT; }
+      else if (goesDown) { y1 = from.y + CARD_HEIGHT; y2 = to.y; }
+      else { y1 = from.y; y2 = to.y; }
+      return { id: l.id, type: l.type, label: l.label, x1, y1, x2, y2, goesUp, goesDown };
+    });
+  }, [layout.positions, parentChild, marriages, people, selectedPersonId]);
 
   const unitByPersonId = useMemo(() => {
     const map = new Map();
@@ -771,29 +792,30 @@ export default function App() {
                   </g>
                 );
               })}
-              {relationLinks.siblings.map((link) => {
+              {relationLinks.map((link) => {
                 const midX = (link.x1 + link.x2) / 2;
-                const lift = Math.max(28, Math.abs(link.x2 - link.x1) * 0.08);
-                const topY = Math.min(link.y1, link.y2) - lift;
-                const d = `M ${link.x1} ${link.y1} C ${link.x1} ${topY}, ${link.x2} ${topY}, ${link.x2} ${link.y2}`;
+                const sameLevel = !link.goesUp && !link.goesDown;
+                const bend = Math.max(28, Math.abs(link.x2 - link.x1) * 0.1);
+                let d;
+                let labelX = midX;
+                let labelY;
+                if (sameLevel) {
+                  const topY = Math.min(link.y1, link.y2) - bend;
+                  d = `M ${link.x1} ${link.y1} C ${link.x1} ${topY}, ${link.x2} ${topY}, ${link.x2} ${link.y2}`;
+                  labelY = topY + 10;
+                } else if (link.goesDown) {
+                  const botY = Math.max(link.y1, link.y2) + bend;
+                  d = `M ${link.x1} ${link.y1} C ${link.x1} ${botY}, ${link.x2} ${botY}, ${link.x2} ${link.y2}`;
+                  labelY = botY - 4;
+                } else {
+                  const topY = Math.min(link.y1, link.y2) - bend;
+                  d = `M ${link.x1} ${link.y1} C ${link.x1} ${topY}, ${link.x2} ${topY}, ${link.x2} ${link.y2}`;
+                  labelY = topY + 10;
+                }
                 return (
                   <g key={link.id}>
-                    <path d={d} className="relation-line relation-line--sibling" />
-                    <text className="edge-label edge-label--sibling" x={midX} y={topY + 10}>
-                      {link.label}
-                    </text>
-                  </g>
-                );
-              })}
-              {relationLinks.cousins.map((link) => {
-                const midX = (link.x1 + link.x2) / 2;
-                const drop = Math.max(28, Math.abs(link.x2 - link.x1) * 0.08);
-                const botY = Math.max(link.y1, link.y2) + drop;
-                const d = `M ${link.x1} ${link.y1} C ${link.x1} ${botY}, ${link.x2} ${botY}, ${link.x2} ${link.y2}`;
-                return (
-                  <g key={link.id}>
-                    <path d={d} className="relation-line relation-line--cousin" />
-                    <text className="edge-label edge-label--cousin" x={midX} y={botY - 4}>
+                    <path d={d} className={`relation-line relation-line--${link.type}`} />
+                    <text className={`edge-label edge-label--${link.type}`} x={labelX} y={labelY}>
                       {link.label}
                     </text>
                   </g>
@@ -882,6 +904,9 @@ export default function App() {
             </span>
             <span className="legend__item">
               <span className="legend__swatch legend__swatch--cousin" /> Cousin
+            </span>
+            <span className="legend__item">
+              <span className="legend__swatch legend__swatch--extended" /> Extended (on click)
             </span>
           </div>
 

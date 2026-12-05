@@ -352,6 +352,25 @@ h4 {
   stroke-dasharray: 4 5;
 }
 
+.relation-line--grandparent,
+.relation-line--grandchild {
+  stroke: #8a5a8f;
+  stroke-dasharray: 5 4;
+}
+
+.relation-line--aunt-uncle,
+.relation-line--niece-nephew {
+  stroke: #b06a4a;
+  stroke-dasharray: 5 4;
+}
+
+.relation-line--parent-in-law,
+.relation-line--child-in-law,
+.relation-line--sibling-in-law {
+  stroke: #5a8a86;
+  stroke-dasharray: 2 4;
+}
+
 .edge-label {
   font-size: 10px;
   font-weight: 700;
@@ -363,21 +382,17 @@ h4 {
   pointer-events: none;
 }
 
-.edge-label--child {
-  fill: #8a7e67;
-}
-
-.edge-label--spouse {
-  fill: #a06f24;
-}
-
-.edge-label--sibling {
-  fill: #3f74a3;
-}
-
-.edge-label--cousin {
-  fill: #687a3f;
-}
+.edge-label--child { fill: #8a7e67; }
+.edge-label--spouse { fill: #a06f24; }
+.edge-label--sibling { fill: #3f74a3; }
+.edge-label--cousin { fill: #687a3f; }
+.edge-label--grandparent,
+.edge-label--grandchild { fill: #7a4a80; }
+.edge-label--aunt-uncle,
+.edge-label--niece-nephew { fill: #9a5840; }
+.edge-label--parent-in-law,
+.edge-label--child-in-law,
+.edge-label--sibling-in-law { fill: #4a7a76; }
 
 /* ---------- Person cards ---------- */
 
@@ -953,19 +968,21 @@ h4 {
 
 .legend {
   position: absolute;
+  top: 16px;
   left: 18px;
-  bottom: 18px;
   z-index: 15;
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   padding: 8px 13px;
   border: 1px solid #e1d6c2;
-  border-radius: 999px;
-  background: rgba(255, 253, 248, 0.86);
+  border-radius: 14px;
+  background: rgba(255, 253, 248, 0.9);
   box-shadow: 0 6px 16px rgba(40, 35, 25, 0.1);
   backdrop-filter: blur(6px);
   font-size: 11px;
   color: #5e625a;
+  max-width: min(520px, calc(100% - 36px));
 }
 
 .legend__item {
@@ -1009,6 +1026,14 @@ h4 {
 .legend__swatch--cousin {
   background: transparent;
   border-top: 2px dashed #7a8f4d;
+  border-radius: 0;
+  width: 14px;
+  height: 0;
+}
+
+.legend__swatch--extended {
+  background: transparent;
+  border-top: 2px dashed #8a5a8f;
   border-radius: 0;
   width: 14px;
   height: 0;
