@@ -978,6 +978,62 @@ h4 {
   color: var(--gold);
 }
 
+.relation-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.relation-entry__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.relation-edit {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--moss);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.relation-edit:hover {
+  border-color: #e3d8c5;
+  background: #f3ece0;
+}
+
+.relation-editor {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #e3d8c5;
+  border-radius: 12px;
+  background: #f8f2e7;
+}
+
+.relation-editor .form-grid {
+  margin-top: 0;
+}
+
+.relation-editor .field select,
+.relation-editor .field input {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.relation-editor__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
 .media-section {
   margin-top: 24px;
   padding-bottom: 8px;

@@ -6,6 +6,14 @@ const RELATIONSHIPS = [
   { value: 'parent', label: 'Parent' },
 ];
 
+const PARENT_TYPES = [
+  { value: 'biological', label: 'Biological' },
+  { value: 'adoptive', label: 'Adoptive' },
+  { value: 'step', label: 'Step' },
+  { value: 'guardian', label: 'Guardian' },
+  { value: 'foster', label: 'Foster' },
+];
+
 export default function AddPersonModal({
   relative,
   initialRelationship = null,
@@ -22,6 +30,7 @@ export default function AddPersonModal({
     deathDate: '',
     bio: '',
     startDate: '',
+    relationshipType: 'biological',
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
@@ -62,6 +71,7 @@ export default function AddPersonModal({
           bio: form.bio || null,
           relativeId: relative ? relative.id : null,
           relationship: relative ? relationship : null,
+          relationshipType: form.relationshipType,
           startDate: relationship === 'spouse' ? form.startDate || null : null,
         }),
       });
@@ -174,6 +184,23 @@ export default function AddPersonModal({
                 disabled={submitting}
               />
             </label>
+
+            {(relationship === 'child' || relationship === 'parent') && (
+              <label className="field">
+                <span>Relationship type</span>
+                <select
+                  value={form.relationshipType}
+                  onChange={(event) => update('relationshipType', event.target.value)}
+                  disabled={submitting}
+                >
+                  {PARENT_TYPES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             {relationship === 'spouse' && (
               <label className="field">

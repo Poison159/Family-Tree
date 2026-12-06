@@ -64,12 +64,28 @@ function bloodRelationNoun(a, b, dA, dB, maps) {
   const gender = b.gender;
 
   if (dA === 0) {
-    if (dB === 1) return pick(gender, 'son', 'daughter', 'child');
+    if (dB === 1) {
+      const type = maps.parentLinkType ? maps.parentLinkType(a.id, b.id) : 'biological';
+      const child = pick(gender, 'son', 'daughter', 'child');
+      if (type === 'adoptive') return `adopted ${child}`;
+      if (type === 'step') return `step${child}`;
+      if (type === 'foster') return `foster ${child}`;
+      if (type === 'guardian') return 'ward';
+      return child;
+    }
     return `${greats(dB - 2)}${pick(gender, 'grandson', 'granddaughter', 'grandchild')}`;
   }
 
   if (dB === 0) {
-    if (dA === 1) return pick(gender, 'father', 'mother', 'parent');
+    if (dA === 1) {
+      const type = maps.parentLinkType ? maps.parentLinkType(b.id, a.id) : 'biological';
+      const parent = pick(gender, 'father', 'mother', 'parent');
+      if (type === 'adoptive') return `adoptive ${parent}`;
+      if (type === 'step') return `step${parent}`;
+      if (type === 'foster') return `foster ${parent}`;
+      if (type === 'guardian') return 'guardian';
+      return parent;
+    }
     return `${greats(dA - 2)}${pick(gender, 'grandfather', 'grandmother', 'grandparent')}`;
   }
 
@@ -181,6 +197,7 @@ export function describeRelationship(aId, bId, people, marriages, parentChild) {
   const parentsByChild = new Map();
   const childrenByParent = new Map();
   const spouseByPerson = new Map();
+  const parentLinkTypes = new Map();
 
   const addEdge = (map, key, value) => {
     if (!map.has(key)) map.set(key, new Set());
@@ -190,6 +207,10 @@ export function describeRelationship(aId, bId, people, marriages, parentChild) {
   for (const link of parentChild) {
     addEdge(parentsByChild, link.childId, link.parentId);
     addEdge(childrenByParent, link.parentId, link.childId);
+    parentLinkTypes.set(
+      `${link.parentId}-${link.childId}`,
+      link.relationshipType || 'biological'
+    );
   }
   for (const marriage of marriages) {
     addEdge(spouseByPerson, marriage.person1Id, marriage.person2Id);
@@ -200,6 +221,8 @@ export function describeRelationship(aId, bId, people, marriages, parentChild) {
     parentsOf: (id) => parentsByChild.get(id) ?? new Set(),
     childrenOf: (id) => childrenByParent.get(id) ?? new Set(),
     spousesOf: (id) => spouseByPerson.get(id) ?? new Set(),
+    parentLinkType: (parentId, childId) =>
+      parentLinkTypes.get(`${parentId}-${childId}`) ?? 'biological',
   };
 
   if (aId === bId) {

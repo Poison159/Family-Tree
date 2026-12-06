@@ -152,19 +152,19 @@ export function familyForPerson(personId, people, marriages, parentChild) {
 
   const parents = parentChild
     .filter((link) => link.childId === personId)
-    .map((link) => peopleById.get(link.parentId))
-    .filter(Boolean);
+    .map((link) => ({ person: peopleById.get(link.parentId), link }))
+    .filter((entry) => entry.person);
 
   const children = parentChild
     .filter((link) => link.parentId === personId)
-    .map((link) => peopleById.get(link.childId))
-    .filter(Boolean);
+    .map((link) => ({ person: peopleById.get(link.childId), link }))
+    .filter((entry) => entry.person);
 
-  const uniqueById = (list) => {
+  const uniqueEntries = (list) => {
     const seen = new Set();
-    return list.filter((person) => {
-      if (!person || seen.has(person.id)) return false;
-      seen.add(person.id);
+    return list.filter((entry) => {
+      if (!entry.person || seen.has(entry.person.id)) return false;
+      seen.add(entry.person.id);
       return true;
     });
   };
@@ -174,7 +174,7 @@ export function familyForPerson(personId, people, marriages, parentChild) {
       (entry, index, list) =>
         list.findIndex((other) => other.person.id === entry.person.id) === index
     ),
-    parents: uniqueById(parents),
-    children: uniqueById(children),
+    parents: uniqueEntries(parents),
+    children: uniqueEntries(children),
   };
 }

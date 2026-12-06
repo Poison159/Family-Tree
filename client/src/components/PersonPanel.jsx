@@ -34,6 +34,37 @@ function gradientFor(name) {
   return `linear-gradient(140deg, ${a}, ${b})`;
 }
 
+const MARRIAGE_STATUS_LABELS = {
+  married: 'Married',
+  divorced: 'Divorced',
+  separated: 'Separated',
+  widowed: 'Widowed',
+};
+
+const PARENT_TYPE_LABELS = {
+  biological: 'Biological',
+  adoptive: 'Adoptive',
+  step: 'Step',
+  guardian: 'Guardian',
+  foster: 'Foster',
+};
+
+function marriageSuffix(marriage) {
+  const start = year(marriage.startDate);
+  const end = year(marriage.endDate);
+  const status = marriage.status || 'married';
+  if (status === 'divorced') return end ? `div. ${end}` : 'divorced';
+  if (status === 'separated') return end ? `sep. ${end}` : 'separated';
+  if (status === 'widowed') return end ? `wid. ${end}` : 'widowed';
+  if (end) return start ? `${start}–${end}` : `– ${end}`;
+  return start ? `m. ${start}` : null;
+}
+
+function parentTypeSuffix(link) {
+  const type = link?.relationshipType || 'biological';
+  return type === 'biological' ? null : type;
+}
+
 function PersonChip({ person, onSelect, suffix }) {
   return (
     <button className="relation-chip" type="button" onClick={() => onSelect(person.id)}>
@@ -71,6 +102,17 @@ export default function PersonPanel({
   const [editingMediaName, setEditingMediaName] = useState('');
   const [mediaBusyId, setMediaBusyId] = useState(null);
   const [activeMediaId, setActiveMediaId] = useState(null);
+  const [editingMarriageId, setEditingMarriageId] = useState(null);
+  const [marriageDraft, setMarriageDraft] = useState({
+    status: 'married',
+    startDate: '',
+    endDate: '',
+  });
+  const [marriageBusy, setMarriageBusy] = useState(false);
+  const [editingParentLinkId, setEditingParentLinkId] = useState(null);
+  const [parentLinkDraft, setParentLinkDraft] = useState('biological');
+  const [parentLinkBusy, setParentLinkBusy] = useState(false);
+  const [relationError, setRelationError] = useState(null);
 
   useEffect(() => {
     setEditing(false);
@@ -78,6 +120,11 @@ export default function PersonPanel({
     setEditingMediaId(null);
     setMediaBusyId(null);
     setActiveMediaId(null);
+    setEditingMarriageId(null);
+    setMarriageBusy(false);
+    setEditingParentLinkId(null);
+    setParentLinkBusy(false);
+    setRelationError(null);
   }, [person.id]);
 
   function startEdit() {
@@ -197,6 +244,136 @@ export default function PersonPanel({
     }
   }
 
+  function startMarriageEdit(marriage) {
+    setRelationError(null);
+    setEditingParentLinkId(null);
+    setEditingMarriageId(marriage.id);
+    setMarriageDraft({
+      status: marriage.status || 'married',
+      startDate: marriage.startDate || '',
+      endDate: marriage.endDate || '',
+    });
+  }
+
+  function updateMarriageDraft(field, value) {
+    setMarriageDraft((current) => ({ ...current, [field]: value }));
+  }
+
+  async function saveMarriage(marriageId) {
+    if (marriageBusy) return;
+    setMarriageBusy(true);
+    setRelationError(null);
+    try {
+      const response = await fetch(`/api/marriages/${marriageId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startDate: marriageDraft.startDate || null,
+          endDate: marriageDraft.endDate || null,
+          status: marriageDraft.status,
+        }),
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || 'Could not save marriage.');
+      }
+      setEditingMarriageId(null);
+      onUpdated?.();
+    } catch (e) {
+      setRelationError(e.message);
+    } finally {
+      setMarriageBusy(false);
+    }
+  }
+
+  function startParentLinkEdit(link) {
+    setRelationError(null);
+    setEditingMarriageId(null);
+    setEditingParentLinkId(link.id);
+    setParentLinkDraft(link.relationshipType || 'biological');
+  }
+
+  async function saveParentLink(linkId) {
+    if (parentLinkBusy) return;
+    setParentLinkBusy(true);
+    setRelationError(null);
+    try {
+      const response = await fetch(`/api/parent-child/${linkId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ relationshipType: parentLinkDraft }),
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || 'Could not save relationship.');
+      }
+      setEditingParentLinkId(null);
+      onUpdated?.();
+    } catch (e) {
+      setRelationError(e.message);
+    } finally {
+      setParentLinkBusy(false);
+    }
+  }
+
+  function renderParentLinkEntry({ person: relative, link }) {
+    const isEditing = editingParentLinkId === link.id;
+    return (
+      <div key={link.id} className="relation-entry">
+        <div className="relation-entry__row">
+          <PersonChip
+            person={relative}
+            onSelect={onSelectPerson}
+            suffix={parentTypeSuffix(link)}
+          />
+          <button
+            className="relation-edit"
+            type="button"
+            onClick={() => (isEditing ? setEditingParentLinkId(null) : startParentLinkEdit(link))}
+          >
+            {isEditing ? 'Cancel' : 'Edit'}
+          </button>
+        </div>
+        {isEditing && (
+          <div className="relation-editor">
+            <label className="field">
+              <span>Relationship type</span>
+              <select
+                value={parentLinkDraft}
+                onChange={(event) => setParentLinkDraft(event.target.value)}
+                disabled={parentLinkBusy}
+              >
+                {Object.entries(PARENT_TYPE_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="relation-editor__actions">
+              <button
+                className="btn btn--ghost btn--tiny"
+                type="button"
+                onClick={() => setEditingParentLinkId(null)}
+                disabled={parentLinkBusy}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn--primary btn--tiny"
+                type="button"
+                onClick={() => saveParentLink(link.id)}
+                disabled={parentLinkBusy}
+              >
+                {parentLinkBusy ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <aside className="person-panel" data-no-pan>
       <button className="person-panel__close" onClick={onClose} aria-label="Close details">
@@ -277,16 +454,93 @@ export default function PersonPanel({
           <div className="relation-groups">
             {family.spouses.length > 0 && (
               <div className="relation-group">
-                <span className="relation-label">Married to</span>
+                <span className="relation-label">Spouse / partner</span>
                 <div className="relation-list">
-                  {family.spouses.map(({ person: spouse, marriage }) => (
-                    <PersonChip
-                      key={spouse.id}
-                      person={spouse}
-                      onSelect={onSelectPerson}
-                      suffix={marriage.startDate ? `m. ${year(marriage.startDate)}` : null}
-                    />
-                  ))}
+                  {family.spouses.map(({ person: spouse, marriage }) => {
+                    const isEditing = editingMarriageId === marriage.id;
+                    return (
+                      <div key={marriage.id} className="relation-entry">
+                        <div className="relation-entry__row">
+                          <PersonChip
+                            person={spouse}
+                            onSelect={onSelectPerson}
+                            suffix={marriageSuffix(marriage)}
+                          />
+                          <button
+                            className="relation-edit"
+                            type="button"
+                            onClick={() =>
+                              isEditing ? setEditingMarriageId(null) : startMarriageEdit(marriage)
+                            }
+                          >
+                            {isEditing ? 'Cancel' : 'Edit'}
+                          </button>
+                        </div>
+                        {isEditing && (
+                          <div className="relation-editor">
+                            <div className="form-grid">
+                              <label className="field">
+                                <span>Status</span>
+                                <select
+                                  value={marriageDraft.status}
+                                  onChange={(event) =>
+                                    updateMarriageDraft('status', event.target.value)
+                                  }
+                                  disabled={marriageBusy}
+                                >
+                                  {Object.entries(MARRIAGE_STATUS_LABELS).map(([value, label]) => (
+                                    <option key={value} value={value}>
+                                      {label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="field">
+                                <span>Start date</span>
+                                <input
+                                  type="date"
+                                  value={marriageDraft.startDate}
+                                  onChange={(event) =>
+                                    updateMarriageDraft('startDate', event.target.value)
+                                  }
+                                  disabled={marriageBusy}
+                                />
+                              </label>
+                              <label className="field">
+                                <span>End date</span>
+                                <input
+                                  type="date"
+                                  value={marriageDraft.endDate}
+                                  onChange={(event) =>
+                                    updateMarriageDraft('endDate', event.target.value)
+                                  }
+                                  disabled={marriageBusy}
+                                />
+                              </label>
+                            </div>
+                            <div className="relation-editor__actions">
+                              <button
+                                className="btn btn--ghost btn--tiny"
+                                type="button"
+                                onClick={() => setEditingMarriageId(null)}
+                                disabled={marriageBusy}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                className="btn btn--primary btn--tiny"
+                                type="button"
+                                onClick={() => saveMarriage(marriage.id)}
+                                disabled={marriageBusy}
+                              >
+                                {marriageBusy ? 'Saving…' : 'Save'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -294,26 +548,19 @@ export default function PersonPanel({
             {family.parents.length > 0 && (
               <div className="relation-group">
                 <span className="relation-label">Parents</span>
-                <div className="relation-list">
-                  {family.parents.map((parent) => (
-                    <PersonChip key={parent.id} person={parent} onSelect={onSelectPerson} />
-                  ))}
-                </div>
+                <div className="relation-list">{family.parents.map(renderParentLinkEntry)}</div>
               </div>
             )}
 
             {family.children.length > 0 && (
               <div className="relation-group">
                 <span className="relation-label">Children</span>
-                <div className="relation-list">
-                  {family.children.map((child) => (
-                    <PersonChip key={child.id} person={child} onSelect={onSelectPerson} />
-                  ))}
-                </div>
+                <div className="relation-list">{family.children.map(renderParentLinkEntry)}</div>
               </div>
             )}
           </div>
         )}
+        {relationError && <p className="form-error">{relationError}</p>}
       </section>
 
       <section className="media-section">

@@ -88,13 +88,17 @@ app.get('/api/tree', (_req, res) => {
   const marriages = db
     .prepare(
       `SELECT id, person1_id AS person1Id, person2_id AS person2Id,
-              start_date AS startDate, end_date AS endDate
+              start_date AS startDate, end_date AS endDate, status
        FROM marriages ORDER BY id`
     )
     .all();
 
   const parentChild = db
-    .prepare('SELECT id, parent_id AS parentId, child_id AS childId FROM parent_child ORDER BY id')
+    .prepare(
+      `SELECT id, parent_id AS parentId, child_id AS childId,
+              relationship_type AS relationshipType
+       FROM parent_child ORDER BY id`
+    )
     .all();
 
   const sectionOffsets = db
@@ -172,6 +176,8 @@ app.post('/api/people', (req, res) => {
   const deathDate = cleanText(body.deathDate);
   const bio = cleanText(body.bio);
   const startDate = cleanText(body.startDate);
+  const relationshipType = cleanRelationshipType(body.relationshipType);
+  const marriageStatus = cleanMarriageStatus(body.status);
   const relationship = ['child', 'spouse', 'parent'].includes(body.relationship)
     ? body.relationship
     : null;
@@ -195,10 +201,12 @@ app.post('/api/people', (req, res) => {
      VALUES (?, ?, ?, ?, ?, NULL)`
   );
   const insertMarriage = db.prepare(
-    'INSERT INTO marriages (person1_id, person2_id, start_date, end_date) VALUES (?, ?, ?, NULL)'
+    `INSERT INTO marriages (person1_id, person2_id, start_date, end_date, status)
+     VALUES (?, ?, ?, NULL, ?)`
   );
   const insertParentChild = db.prepare(
-    'INSERT OR IGNORE INTO parent_child (parent_id, child_id) VALUES (?, ?)'
+    `INSERT OR IGNORE INTO parent_child (parent_id, child_id, relationship_type)
+     VALUES (?, ?, ?)`
   );
 
   db.exec('BEGIN');
@@ -207,7 +215,7 @@ app.post('/api/people', (req, res) => {
     const personId = Number(result.lastInsertRowid);
 
     if (relationship === 'spouse') {
-      insertMarriage.run(relativeId, personId, startDate);
+      insertMarriage.run(relativeId, personId, startDate, marriageStatus);
     } else if (relationship === 'child') {
       const parentIds = new Set([relativeId]);
       const spouseRows = db
@@ -221,10 +229,10 @@ app.post('/api/people', (req, res) => {
       }
 
       for (const parentId of parentIds) {
-        insertParentChild.run(parentId, personId);
+        insertParentChild.run(parentId, personId, relationshipType);
       }
     } else if (relationship === 'parent') {
-      insertParentChild.run(personId, relativeId);
+      insertParentChild.run(personId, relativeId, relationshipType);
     }
 
     db.exec('COMMIT');
@@ -278,6 +286,56 @@ app.put('/api/people/:id', (req, res) => {
   ).run(name, gender, birthDate, deathDate, bio, avatar, personId);
 
   res.json({ id: personId, name, gender, birthDate, deathDate, bio, avatar });
+});
+
+app.put('/api/marriages/:id', (req, res) => {
+  const marriageId = Number(req.params.id);
+  if (!Number.isInteger(marriageId) || marriageId <= 0) {
+    res.status(400).json({ error: 'Invalid marriage.' });
+    return;
+  }
+
+  const existing = db.prepare('SELECT id FROM marriages WHERE id = ?').get(marriageId);
+  if (!existing) {
+    res.status(404).json({ error: 'Marriage not found.' });
+    return;
+  }
+
+  const body = req.body ?? {};
+  const startDate = cleanText(body.startDate);
+  const endDate = cleanText(body.endDate);
+  const status = cleanMarriageStatus(body.status);
+
+  db.prepare('UPDATE marriages SET start_date = ?, end_date = ?, status = ? WHERE id = ?').run(
+    startDate,
+    endDate,
+    status,
+    marriageId
+  );
+
+  res.json({ id: marriageId, startDate, endDate, status });
+});
+
+app.put('/api/parent-child/:id', (req, res) => {
+  const linkId = Number(req.params.id);
+  if (!Number.isInteger(linkId) || linkId <= 0) {
+    res.status(400).json({ error: 'Invalid parent relationship.' });
+    return;
+  }
+
+  const existing = db.prepare('SELECT id FROM parent_child WHERE id = ?').get(linkId);
+  if (!existing) {
+    res.status(404).json({ error: 'Parent relationship not found.' });
+    return;
+  }
+
+  const relationshipType = cleanRelationshipType(req.body?.relationshipType);
+  db.prepare('UPDATE parent_child SET relationship_type = ? WHERE id = ?').run(
+    relationshipType,
+    linkId
+  );
+
+  res.json({ id: linkId, relationshipType });
 });
 
 app.put('/api/settings', (req, res) => {

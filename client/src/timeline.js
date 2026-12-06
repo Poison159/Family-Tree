@@ -53,13 +53,20 @@ export function buildTimelineEvents(people, marriages) {
     }
     const endYear = yearFromDate(marriage.endDate);
     if (endYear != null) {
+      const status = marriage.status || 'married';
+      const verb =
+        status === 'divorced'
+          ? 'divorced'
+          : status === 'separated'
+            ? 'separated'
+            : 'marriage ended';
       events.push({
         id: `marriage-end-${marriage.id}`,
         type: 'marriage-end',
         year: endYear,
         date: marriage.endDate,
         personIds: [first.id, second.id],
-        title: `${names} marriage ended`,
+        title: `${names} ${verb}`,
       });
     }
   }
